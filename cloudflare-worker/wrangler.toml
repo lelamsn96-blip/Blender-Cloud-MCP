@@ -1,0 +1,4 @@
+name = "blender-cloud-mcp"
+main = "src/index.ts"
+compatibility_date = "2026-12-10"
+compatibility_flags = ["nodejs_compat"]
