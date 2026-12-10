@@ -1,52 +1,81 @@
 # Blender Cloud MCP
 
-A starter remote MCP service that runs Blender in background mode and exposes bounded 3D-generation tools to Claude Web.
+Create Blender scenes on demand from Claude Web without keeping a Blender server running.
 
-## Current implementation
+## Architecture
 
-- `blender_status`: checks the Blender binary.
-- `create_3d_scene`: creates a low-poly fantasy village or a simple stylized humanoid character.
-- Outputs: PNG preview, GLB export, and native BLEND project.
-- Streamable HTTP MCP endpoint: `/mcp`.
-- Health endpoint: `/health`.
-- Artifact downloads: `/files/{filename}` (temporary and protected by an API key).
+- **Claude Web** connects to the Cloudflare Worker at `/mcp`.
+- **Cloudflare Workers** exposes two MCP tools and securely calls the GitHub Actions API.
+- **GitHub Actions** installs Blender on a temporary runner, generates a scene, and uploads PNG, GLB, and BLEND outputs as a 7-day artifact.
 
-The generator accepts constrained scene types and detail levels. It does not execute arbitrary Python supplied by Claude.
+This is an on-demand batch renderer, not a live interactive Blender session. The Worker does not run Blender itself.
 
-## Deploy to Render
+## Available MCP tools
 
-1. Sign in to Render and choose **New > Web Service**.
-2. Connect GitHub and select `lelamsn96-blip/Blender-Cloud-MCP`.
-3. Select the Docker runtime (Render detects the Dockerfile) and choose the Free plan for a test.
-4. Set the health-check path to `/health`.
-5. Add these environment variables:
-   - `PUBLIC_BASE_URL`: the service's public HTTPS origin, e.g. `https://your-service.onrender.com` (no trailing slash).
-   - `BLENDER_API_KEY`: create a long random secret (at least 32 characters). Keep it private; do not commit it to GitHub or send it in chat.
-6. Deploy and wait for the build to finish.
-7. Open `https://YOUR-SERVICE.onrender.com/health`. It should report `"status":"ok"` and `"blender_found":true`.
-8. The MCP URL is `https://YOUR-SERVICE.onrender.com/mcp`.
+- `start_blender_job(scene_type, detail_level)`: queues a render. Supported scene types: `village`, `character`. Detail: 1–3. Start with 1.
+- `check_blender_job(run_id)`: reports job status and the GitHub artifact download endpoint after completion.
 
-Render's free web services sleep after 15 minutes without traffic, take about a minute to wake, have an ephemeral filesystem, and can restart. Temporary PNG/GLB/BLEND files may disappear after a restart. Blender rendering may also exceed the available resources on a free instance. Treat the free deployment as an experiment, not a guaranteed always-on renderer.
+The workflow validates the generated PNG, GLB, and BLEND files before uploading them.
 
-## Connect Claude Web
+## 1. Enable GitHub Actions
 
-Claude's remote custom connector must use the deployed public HTTPS MCP URL:
+Open the repository's **Actions** tab and enable workflows if GitHub asks. The repository must remain public to use the standard public-repository Actions allowance. GitHub's current hosted-runner limits and terms apply; verify them in GitHub's billing documentation before frequent use.
 
-`https://YOUR-SERVICE.onrender.com/mcp`
+## 2. Create a GitHub token for the Worker
 
-In Claude, add a custom connector and choose API key authentication. Send the key as a Bearer token using the same value configured as `BLENDER_API_KEY`. Do not use the GitHub repository URL as the MCP URL.
+Create a fine-grained personal access token restricted to this repository only, with:
+- Repository access: only `Blender-Cloud-MCP`
+- Repository permissions: **Actions: Read and write**
 
-Claude connects to remote MCP from Anthropic's cloud, so the service must be publicly reachable over HTTPS on port 443. See Anthropic's current guide:
-https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp
+Do not paste the token into chat, source files, or commits. Store it only as a Cloudflare Worker secret named `GITHUB_TOKEN`. If exposed, revoke it immediately.
 
-## Security
+## 3. Deploy the Cloudflare Worker
 
-- The MCP endpoint requires an API key.
-- The health endpoint reveals only basic service status.
-- Artifact links include a temporary access token; do not share them publicly.
-- Do not add arbitrary shell or Python execution tools.
-- Rotate the API key in Render and Claude if it is exposed.
+Open the `cloudflare-worker` folder in the GitHub repository. In Cloudflare Dashboard, create a Worker and deploy this project using the Cloudflare Workers build/deploy flow, or use Wrangler from a development environment.
 
-## Important
+Worker settings:
+- Build directory: `cloudflare-worker`
+- Build command: `npm install`
+- Deploy command: `npx wrangler deploy`
 
-A successful GitHub commit or Render build does not prove that Blender can render. Verify the health endpoint, then call `blender_status`, then test `create_3d_scene` with `detail_level=1`.
+Add these Worker secrets:
+- `MCP_API_KEY`: a long random secret (at least 32 characters)
+- `GITHUB_TOKEN`: the fine-grained token described above
+
+Never commit either secret or send it in chat.
+
+After deployment, test:
+- `https://YOUR-WORKER.workers.dev/health` should return `ok`.
+- MCP endpoint: `https://YOUR-WORKER.workers.dev/mcp`.
+
+## 4. Connect Claude Web
+
+In Claude, open **Customize → Connectors → Add custom connector**. Enter the MCP URL above. Set API-key authentication and send the key as an Authorization Bearer token using the same value as `MCP_API_KEY`.
+
+Claude Free currently allows one custom remote MCP connector. The connector must be publicly reachable over HTTPS.
+
+## 5. Test the complete pipeline
+
+1. Call `start_blender_job` with `scene_type=village` and `detail_level=1`.
+2. Open the GitHub Actions run page returned by the tool.
+3. Wait for the run to complete successfully.
+4. Copy the numeric run ID from its URL and call `check_blender_job`.
+5. Download the artifact from the run's Artifacts section. It contains:
+   - `preview.png`
+   - `scene.glb`
+   - `scene.blend`
+
+Artifacts expire after 7 days. Download anything you want to keep.
+
+## Security and limitations
+
+- The MCP route requires `Authorization: Bearer <MCP_API_KEY>`.
+- The Worker holds the GitHub token as a secret and exposes only the two bounded tools above.
+- The renderer accepts only the two predefined scene types and detail levels 1–3. It does not execute arbitrary Python or shell commands supplied by Claude.
+- GitHub Actions is temporary compute; this does not provide a continuously running Blender desktop or persistent storage.
+- Public repositories can expose source code and workflow logs. Never store secrets, personal data, or private assets in the repository.
+- GitHub Actions quotas, concurrency, artifact retention, and acceptable-use policies apply.
+
+## Original Render deployment
+
+The previous Render Docker deployment files remain in the repository as an optional experiment. The recommended free test path is now Cloudflare Worker + GitHub Actions, because the small Render Free instance is not suitable for Blender rendering.
