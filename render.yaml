@@ -7,3 +7,5 @@ services:
     envVars:
       - key: PUBLIC_BASE_URL
         sync: false
+      - key: BLENDER_API_KEY
+        sync: false
