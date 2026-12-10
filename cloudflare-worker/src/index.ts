@@ -18,7 +18,7 @@ function auth(request: Request, env: Env): boolean {
 
   // Claude may format the API-key header with a Bearer scheme. Accept both
   // "Bearer <key>" and a raw key, while comparing the secret exactly.
-  const bearerMatch = authorization.match(/^Bearer\\s+(.+)$/i);
+  const bearerMatch = authorization.match(/^Bearer\s+(.+)$/i);
   const suppliedKey = (bearerMatch ? bearerMatch[1] : authorization).trim();
 
   const validConfiguration = configuredKey.length >= 32;
