@@ -1,0 +1,72 @@
+name: Blender Cloud Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      scene_type:
+        description: "Scene to generate"
+        required: true
+        type: choice
+        options:
+          - village
+          - character
+      detail_level:
+        description: "Detail level (1-3)"
+        required: true
+        default: "1"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender
+
+      - name: Generate scene
+        env:
+          SCENE_TYPE: ${{ inputs.scene_type }}
+          DETAIL_LEVEL: ${{ inputs.detail_level }}
+        run: |
+          mkdir -p output
+          python3 - <<'PY'
+          import json, os
+          config = {
+              "scene_type": os.environ["SCENE_TYPE"],
+              "detail_level": int(os.environ["DETAIL_LEVEL"]),
+              "png": "output/preview.png",
+              "glb": "output/scene.glb",
+              "blend": "output/scene.blend",
+          }
+          with open("output/config.json", "w", encoding="utf-8") as f:
+              json.dump(config, f)
+          PY
+          blender --background --factory-startup --python blender_job.py -- output/config.json
+
+      - name: Verify outputs
+        run: |
+          test -s output/preview.png
+          test -s output/scene.glb
+          test -s output/scene.blend
+          file output/preview.png output/scene.glb output/scene.blend
+
+      - name: Upload Blender files
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-${{ inputs.scene_type }}-detail-${{ inputs.detail_level }}
+          path: output/
+          if-no-files-found: error
+          retention-days: 7
