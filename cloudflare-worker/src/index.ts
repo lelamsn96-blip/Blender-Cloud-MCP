@@ -13,8 +13,29 @@ const WORKFLOW = "blender-render.yml";
 const API = "https://api.github.com";
 
 function auth(request: Request, env: Env): boolean {
-  const supplied = request.headers.get("authorization") ?? "";
-  return supplied === `Bearer ${env.MCP_API_KEY}` && env.MCP_API_KEY.length >= 32;
+  const configuredKey = (env.MCP_API_KEY ?? "").trim();
+  const authorization = (request.headers.get("authorization") ?? "").trim();
+
+  // Claude may format the API-key header with a Bearer scheme. Accept both
+  // "Bearer <key>" and a raw key, while comparing the secret exactly.
+  const bearerMatch = authorization.match(/^Bearer\\s+(.+)$/i);
+  const suppliedKey = (bearerMatch ? bearerMatch[1] : authorization).trim();
+
+  const validConfiguration = configuredKey.length >= 32;
+  const validRequest = suppliedKey.length > 0 && suppliedKey === configuredKey;
+
+  if (!validConfiguration || !validRequest) {
+    // Never log either secret; these fields only identify the failure class.
+    console.warn("MCP authentication rejected", {
+      secretConfigured: validConfiguration,
+      authorizationPresent: authorization.length > 0,
+      bearerScheme: Boolean(bearerMatch),
+      suppliedKeyLength: suppliedKey.length,
+      configuredKeyLength: configuredKey.length,
+    });
+  }
+
+  return validConfiguration && validRequest;
 }
 
 async function github(env: Env, path: string, init: RequestInit = {}) {
